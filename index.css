@@ -1,0 +1,955 @@
+import React, { useState, useEffect } from "react";
+import { HotelData, Booking, RoomStatusValue, RoomStatusMap, RoomsData } from "../types";
+
+const ROOM_TYPES_DEF = [
+  { key: "classic", label: "Classic Room", price: 80, prefix: "1" },
+  { key: "deluxe", label: "Deluxe Room", price: 120, prefix: "2" },
+  { key: "junior", label: "Junior Suite", price: 190, prefix: "3" },
+  { key: "presidential", label: "Presidential Suite", price: 350, prefix: "4" }
+];
+
+const STATUS_LABELS: Record<RoomStatusValue, string> = {
+  available: "Bo'sh",
+  occupied: "Band",
+  cleaning: "Tozalanmoqda",
+  maintenance: "Ta'mirda"
+};
+
+interface AdminViewProps {
+  hotelData: HotelData;
+  setHotelData: React.Dispatch<React.SetStateAction<HotelData>>;
+  onBackToClient: () => void;
+  showToast: (msg: string, icon?: string) => void;
+}
+
+export default function AdminView({ hotelData, setHotelData, onBackToClient, showToast }: AdminViewProps) {
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [loginError, setLoginError] = useState("");
+
+  const [activeTab, setActiveTab] = useState<"dashboard" | "rooms" | "bookings" | "finance" | "reports" | "settings">("dashboard");
+  const [clockTime, setClockTime] = useState("");
+
+  // Manual Booking Form States
+  const [mGuestName, setMGuestName] = useState("");
+  const [mGuestEmail, setMGuestEmail] = useState("");
+  const [mCheckIn, setMCheckIn] = useState("");
+  const [mCheckOut, setMCheckOut] = useState("");
+  const [mRoomType, setMRoomType] = useState("");
+  const [mRoomNum, setMRoomNum] = useState("");
+  const [mRoomStatus, setMRoomStatus] = useState<RoomStatusValue>("occupied");
+
+  // Settings states
+  const [curPass, setCurPass] = useState("");
+  const [newPass, setNewPass] = useState("");
+
+  // Load login state from sessionStorage
+  useEffect(() => {
+    if (sessionStorage.getItem("adminLoggedIn") === "1") {
+      setIsLoggedIn(true);
+    }
+  }, []);
+
+  // Live Clock effect
+  useEffect(() => {
+    const updateClock = () => {
+      setClockTime(new Date().toLocaleTimeString("uz-UZ", { hour12: false }));
+    };
+    updateClock();
+    const interval = setInterval(updateClock, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Helper password getter
+  const getAdminPass = () => {
+    return localStorage.getItem("adminPass") || "hotel2025";
+  };
+
+  // Login handler
+  const handleLogin = () => {
+    if (passwordInput === getAdminPass()) {
+      sessionStorage.setItem("adminLoggedIn", "1");
+      setIsLoggedIn(true);
+      setLoginError("");
+      showToast("Xush kelibsiz, Admin!", "🔑");
+    } else {
+      setLoginError("❌ Noto'g'ri parol");
+    }
+  };
+
+  const handleLogout = () => {
+    sessionStorage.removeItem("adminLoggedIn");
+    setIsLoggedIn(false);
+    showToast("Tizimdan chiqildi", "🔒");
+  };
+
+  // Helper to sync room counters based on current room statuses
+  const syncAndSaveData = (updatedStatusMap: RoomStatusMap, optionalUpdates?: Partial<HotelData>) => {
+    setHotelData(prev => {
+      const types = { classic: 0, deluxe: 0, junior: 0, presidential: 0 };
+      Object.entries(updatedStatusMap).forEach(([roomNum, status]) => {
+        const prefix = roomNum.charAt(0);
+        let key = "";
+        if (prefix === "1") key = "classic";
+        else if (prefix === "2") key = "deluxe";
+        else if (prefix === "3") key = "junior";
+        else if (prefix === "4") key = "presidential";
+
+        if (key && status !== "available") {
+          types[key as keyof typeof types]++;
+        }
+      });
+
+      const updatedRooms: RoomsData = {
+        classic: { total: 10, booked: types.classic },
+        deluxe: { total: 10, booked: types.deluxe },
+        junior: { total: 10, booked: types.junior },
+        presidential: { total: 10, booked: types.presidential }
+      };
+
+      const finalData: HotelData = {
+        ...prev,
+        rooms: updatedRooms,
+        roomStatus: updatedStatusMap,
+        ...optionalUpdates
+      };
+
+      localStorage.setItem("hotelData", JSON.stringify(finalData));
+      return finalData;
+    });
+  };
+
+  // Toggle Hotel Status
+  const setHotelStatus = (s: "open" | "busy" | "closed") => {
+    setHotelData(prev => {
+      const updated = { ...prev, hotel_status: s };
+      localStorage.setItem("hotelData", JSON.stringify(updated));
+      return updated;
+    });
+    showToast(`Mehmonxona holati o'zgartirildi: ${s === "open" ? "🟢 Ochiq" : s === "busy" ? "🟡 Band" : "🔴 Yopiq"}`, "🏨");
+  };
+
+  // Edit Daily Revenue directly (Boss validation)
+  const editDailyRevenue = () => {
+    const newAmountInput = prompt("Bugungi kunlik daromadning yangi summasini kiriting ($):");
+    if (newAmountInput === null) return;
+    const newAmount = parseFloat(newAmountInput);
+    if (isNaN(newAmount) || newAmount < 0) {
+      showToast("Noto'g'ri summa kiritildi!", "❌");
+      return;
+    }
+    const pass = prompt("Ushbu o'zgarishni amalga oshirish uchun boshliq parolini kiriting:");
+    if (pass !== getAdminPass()) {
+      showToast("Xato parol! O'zgartirish rad etildi.", "❌");
+      return;
+    }
+
+    setHotelData(prev => {
+      const today = new Date().toDateString();
+      const revenue = { ...prev.revenue };
+      if (revenue.lastDate !== today) {
+        revenue.today = 0;
+        revenue.lastDate = today;
+      }
+
+      const diff = newAmount - revenue.today;
+      revenue.today = newAmount;
+      revenue.total += diff;
+
+      const updated = {
+        ...prev,
+        revenue
+      };
+      localStorage.setItem("hotelData", JSON.stringify(updated));
+      showToast("Bugungi kunlik daromad muvaffaqiyatli o'zgartirildi!", "💰");
+      return updated;
+    });
+  };
+
+  // Change room status manually
+  const handleRoomStatusChange = (roomNum: string, newStatus: RoomStatusValue) => {
+    const oldStatus = hotelData.roomStatus[roomNum] || "available";
+    const updatedStatusMap = { ...hotelData.roomStatus, [roomNum]: newStatus };
+
+    let revenueUpdate = {};
+    if (newStatus === "occupied" && oldStatus !== "occupied") {
+      const prefix = roomNum.charAt(0);
+      const roomTypeObj = ROOM_TYPES_DEF.find(t => t.prefix === prefix);
+      if (roomTypeObj) {
+        const amount = roomTypeObj.price;
+        const today = new Date().toDateString();
+        const revenue = { ...hotelData.revenue };
+        if (revenue.lastDate !== today) {
+          revenue.today = 0;
+          revenue.lastDate = today;
+        }
+        revenue.today += amount;
+        revenue.total += amount;
+        revenueUpdate = { revenue };
+        showToast(`${roomNum}-xona band qilindi. Narxi ($${amount}) daromadga qo'shildi.`, "💰");
+      }
+    } else {
+      showToast(`${roomNum}-xona holati o'zgartirildi: ${STATUS_LABELS[newStatus]}`, "🛏️");
+    }
+
+    syncAndSaveData(updatedStatusMap, revenueUpdate);
+  };
+
+  // Get Room Price from room string
+  const getRoomPrice = (roomStr: string) => {
+    const found = ROOM_TYPES_DEF.find(t => roomStr.includes(t.label));
+    return found ? found.price : 0;
+  };
+
+  // Confirm booking request
+  const confirmBooking = (index: number) => {
+    const updatedBookings = [...hotelData.bookings];
+    const b = { ...updatedBookings[index] };
+    if (!b) return;
+
+    b.status = "confirmed";
+    b.payment = b.payment || "cash";
+
+    const price = getRoomPrice(b.room);
+    const nights = Math.max(1, Math.ceil((new Date(b.checkout).getTime() - new Date(b.checkin).getTime()) / 86400000) || 1);
+    const amount = price * nights;
+    b.amount = amount;
+
+    const today = new Date().toDateString();
+    const revenue = { ...hotelData.revenue };
+    if (revenue.lastDate !== today) {
+      revenue.today = 0;
+      revenue.lastDate = today;
+    }
+    revenue.today += amount;
+    revenue.total += amount;
+
+    updatedBookings[index] = b;
+
+    setHotelData(prev => {
+      const updated = {
+        ...prev,
+        bookings: updatedBookings,
+        revenue
+      };
+      localStorage.setItem("hotelData", JSON.stringify(updated));
+      return updated;
+    });
+
+    showToast(`${b.name} — bron tasdiqlandi ($${amount})`, "✅");
+  };
+
+  // Cancel booking request
+  const cancelBooking = (index: number) => {
+    const updatedBookings = [...hotelData.bookings];
+    const b = { ...updatedBookings[index] };
+    if (!b) return;
+
+    b.status = "cancelled";
+    updatedBookings[index] = b;
+
+    setHotelData(prev => {
+      const updated = {
+        ...prev,
+        bookings: updatedBookings
+      };
+      localStorage.setItem("hotelData", JSON.stringify(updated));
+      return updated;
+    });
+
+    showToast(`${b.name} — bron bekor qilindi`, "❌");
+  };
+
+  // Add booking manually by Admin
+  const handleAddManualBooking = () => {
+    if (!mGuestName || !mCheckIn || !mCheckOut || !mRoomType || !mRoomNum) {
+      showToast("Iltimos, barcha majburiy maydonlarni to'ldiring!", "⚠️");
+      return;
+    }
+
+    const foundType = ROOM_TYPES_DEF.find(t => t.key === mRoomType);
+    if (!foundType) return;
+
+    const roomNameFull = `${foundType.label} (Xona ${mRoomNum})`;
+    const price = foundType.price;
+    const nights = Math.max(1, Math.ceil((new Date(mCheckOut).getTime() - new Date(mCheckIn).getTime()) / 86400000) || 1);
+    const amount = price * nights;
+
+    // Update roomStatus map
+    const updatedStatusMap = { ...hotelData.roomStatus, [mRoomNum]: mRoomStatus };
+
+    // Update revenue
+    const today = new Date().toDateString();
+    const revenue = { ...hotelData.revenue };
+    if (revenue.lastDate !== today) {
+      revenue.today = 0;
+      revenue.lastDate = today;
+    }
+    revenue.today += amount;
+    revenue.total += amount;
+
+    // Add confirmed booking
+    const newBooking: Booking = {
+      name: mGuestName,
+      email: mGuestEmail || "—",
+      checkin: mCheckIn,
+      checkout: mCheckOut,
+      room: roomNameFull,
+      guests: "2",
+      note: "Admin tomonidan qo'shilgan",
+      time: new Date().toLocaleString(),
+      status: "confirmed",
+      payment: "cash",
+      amount: amount
+    };
+
+    const updatedBookings = [...hotelData.bookings, newBooking];
+
+    syncAndSaveData(updatedStatusMap, {
+      bookings: updatedBookings,
+      revenue
+    });
+
+    // Reset Form
+    setMGuestName("");
+    setMGuestEmail("");
+    setMCheckIn("");
+    setMCheckOut("");
+    setMRoomType("");
+    setMRoomNum("");
+
+    showToast(`Bron muvaffaqiyatli qo'shildi! Xona ${mRoomNum}: ${STATUS_LABELS[mRoomStatus]} holatiga o'tkazildi.`, "✅");
+  };
+
+  // Dynamically build room numbers select for manual bookings
+  const handleMRoomTypeChange = (val: string) => {
+    setMRoomType(val);
+    setMRoomNum("");
+  };
+
+  const getMRoomOptions = () => {
+    if (!mRoomType) return [];
+    const foundType = ROOM_TYPES_DEF.find(t => t.key === mRoomType);
+    if (!foundType) return [];
+
+    const options = [];
+    for (let i = 1; i <= 10; i++) {
+      const num = `${foundType.prefix}0${i}`;
+      const st = hotelData.roomStatus[num] || "available";
+      options.push({ num, label: `${num} (${STATUS_LABELS[st]})` });
+    }
+    return options;
+  };
+
+  // Change password in Settings
+  const handleChangePassword = () => {
+    const adminPass = getAdminPass();
+    if (curPass !== adminPass) {
+      showToast("Joriy parol noto'g'ri!", "❌");
+      return;
+    }
+    if (!newPass || newPass.length < 4) {
+      showToast("Yangi parol kamida 4 belgi bo'lishi kerak!", "⚠️");
+      return;
+    }
+    localStorage.setItem("adminPass", newPass);
+    setCurPass("");
+    setNewPass("");
+    showToast("Parol muvaffaqiyatli o'zgartirildi!", "🔒");
+  };
+
+  // Reset all statistics (except roomStatus map)
+  const handleResetStats = () => {
+    if (!confirm("Barcha bronlar, daromad va tashrif statistikasi 0 ga qaytariladi. Davom etasizmi?")) return;
+    setHotelData(prev => {
+      const updated = {
+        ...prev,
+        bookings: [],
+        revenue: { total: 0, today: 0, lastDate: "" },
+        visits: { total: 0, today: 0, yesterday: 0, week: 0, bestDay: "—", lastDate: "" }
+      };
+      localStorage.setItem("hotelData", JSON.stringify(updated));
+      return updated;
+    });
+    showToast("Statistika 0 ga qaytarildi", "✅");
+  };
+
+  // Reset all rooms status to "available"
+  const handleResetRooms = () => {
+    if (!confirm("Barcha 40 xonani \"Bo'sh\" holatiga qaytarishni xohlaysizmi?")) return;
+    const freshStatus: RoomStatusMap = {};
+    ROOM_TYPES_DEF.forEach(t => {
+      for (let i = 1; i <= 10; i++) {
+        freshStatus[`${t.prefix}0${i}`] = "available";
+      }
+    });
+    syncAndSaveData(freshStatus);
+    showToast("Barcha xonalar tozalandi", "✅");
+  };
+
+  // Calculate status statistics
+  const countStatuses = () => {
+    const cnt = { available: 0, occupied: 0, cleaning: 0, maintenance: 0 };
+    Object.values(hotelData.roomStatus).forEach(s => {
+      if (cnt[s] !== undefined) cnt[s]++;
+    });
+    return cnt;
+  };
+
+  const statusCounts = countStatuses();
+  const occPct = Math.round((statusCounts.occupied / 40) * 100);
+
+  const todayStr = new Date().toDateString();
+  const revToday = (hotelData.revenue.lastDate === todayStr) ? hotelData.revenue.today : 0;
+  const pendingCount = hotelData.bookings.filter(b => (b.status || "pending") === "pending").length;
+
+  const confirmedBookingsCount = hotelData.bookings.filter(b => b.status === "confirmed").length;
+  const pendingAmount = hotelData.bookings.filter(b => (b.status || "pending") === "pending").reduce((sum, b) => {
+    const price = getRoomPrice(b.room);
+    const nights = Math.max(1, Math.ceil((new Date(b.checkout).getTime() - new Date(b.checkin).getTime()) / 86400000) || 1);
+    return sum + price * nights;
+  }, 0);
+
+  // Visitor conversions
+  const totalVisitsCount = hotelData.visits.total || 0;
+  const todayVisitsCount = (hotelData.visits.lastDate === todayStr) ? (hotelData.visits.today || 0) : 0;
+  const totalBookingsCount = hotelData.bookings.length;
+  const conversionRate = totalVisitsCount ? Math.round((totalBookingsCount / totalVisitsCount) * 100) : 0;
+
+  // Bookings by room type for reports chart
+  const bookingsByType: Record<string, number> = {};
+  ROOM_TYPES_DEF.forEach(t => {
+    bookingsByType[t.label] = 0;
+  });
+  hotelData.bookings.forEach(b => {
+    const found = ROOM_TYPES_DEF.find(t => b.room.includes(t.label));
+    if (found) {
+      bookingsByType[found.label] = (bookingsByType[found.label] || 0) + 1;
+    }
+  });
+  const maxBookingCount = Math.max(1, ...Object.values(bookingsByType));
+
+  // If not logged in, render Login Screen
+  if (!isLoggedIn) {
+    return (
+      <div className="admin-view-root">
+        <div className="login-screen" id="loginScreen">
+          <div className="login-box">
+            <div className="login-logo">HOTEL TASHKENT</div>
+            <div className="login-sub">Admin Panel</div>
+            <input
+              type="password"
+              value={passwordInput}
+              onChange={e => setPasswordInput(e.target.value)}
+              placeholder="Parolni kiriting"
+              onKeyDown={e => e.key === "Enter" && handleLogin()}
+            />
+            <button onClick={handleLogin}>Kirish</button>
+            <div className="login-error" id="loginError">{loginError}</div>
+            <div className="login-hint">
+              Standart parol: <strong style={{ color: "var(--gold)" }}>hotel2025</strong><br />
+              Sozlamalar bo'limidan o'zgartirishingiz mumkin.
+            </div>
+            <button className="btn btn-secondary" style={{ marginTop: "1rem", width: "100%" }} onClick={onBackToClient}>
+              ← Saytga qaytish
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="admin-view-root">
+      {/* SIDEBAR */}
+      <aside className="sidebar" id="sidebar">
+        <div className="logo">
+          <div className="logo-title">HOTEL TASHKENT</div>
+          <div className="logo-sub">Admin Panel</div>
+        </div>
+        <nav>
+          <div className="nav-section">Asosiy</div>
+          <div className={`nav-item ${activeTab === "dashboard" ? "active" : ""}`} onClick={() => setActiveTab("dashboard")}>
+            <span className="icon">📊</span> Dashboard
+          </div>
+          <div className={`nav-item ${activeTab === "rooms" ? "active" : ""}`} onClick={() => setActiveTab("rooms")}>
+            <span className="icon">🛏️</span> Xonalar
+          </div>
+          <div className={`nav-item ${activeTab === "bookings" ? "active" : ""}`} onClick={() => setActiveTab("bookings")}>
+            <span className="icon">📅</span> Bronlar
+            <span className="nav-badge" id="navBadgeBookings" style={{ marginLeft: "auto", background: "var(--gold)", color: "var(--bg)", fontSize: "10px", padding: "1px 6px", borderRadius: "10px", fontWeight: "700" }}>
+              {pendingCount}
+            </span>
+          </div>
+          <div className="nav-section">Moliya</div>
+          <div className={`nav-item ${activeTab === "finance" ? "active" : ""}`} onClick={() => setActiveTab("finance")}>
+            <span className="icon">💰</span> Moliya
+          </div>
+          <div className={`nav-item ${activeTab === "reports" ? "active" : ""}`} onClick={() => setActiveTab("reports")}>
+            <span className="icon">📈</span> Hisobotlar
+          </div>
+          <div className="nav-section">Tizim</div>
+          <div className={`nav-item ${activeTab === "settings" ? "active" : ""}`} onClick={() => setActiveTab("settings")}>
+            <span className="icon">⚙️</span> Sozlamalar
+          </div>
+        </nav>
+        <div className="sidebar-bottom">
+          <span className="back-link" onClick={onBackToClient}>← Saytga qaytish</span>
+          <button className="logout-btn" onClick={handleLogout}>Chiqish</button>
+        </div>
+      </aside>
+
+      {/* MAIN */}
+      <main className="main" id="mainApp">
+        <div className="topbar">
+          <div className="page-title" id="pageTitle" style={{ textTransform: "capitalize" }}>
+            {activeTab}
+          </div>
+          <div className="topbar-right">
+            <div className="hotel-status-toggle">
+              <button className={`status-btn open ${hotelData.hotel_status === "open" ? "active" : ""}`} onClick={() => setHotelStatus("open")}>🟢 Ochiq</button>
+              <button className={`status-btn busy ${hotelData.hotel_status === "busy" ? "active" : ""}`} onClick={() => setHotelStatus("busy")}>🟡 Band</button>
+              <button className={`status-btn closed ${hotelData.hotel_status === "closed" ? "active" : ""}`} onClick={() => setHotelStatus("closed")}>🔴 Yopiq</button>
+            </div>
+            <div className="clock" id="clock">{clockTime}</div>
+          </div>
+        </div>
+
+        <div className="content">
+
+          {/* DASHBOARD TAB */}
+          <div className={`section ${activeTab === "dashboard" ? "active" : ""}`} id="s-dashboard">
+            <div className="stats-grid">
+              <div className="stat-card green">
+                <div className="stat-label">Bo'sh Xonalar</div>
+                <div className="stat-value" id="d-available">{statusCounts.available}</div>
+                <div className="stat-sub">40 tadan</div>
+              </div>
+              <div className="stat-card red">
+                <div className="stat-label">Band Xonalar</div>
+                <div className="stat-value" id="d-occupied">{statusCounts.occupied}</div>
+                <div className="stat-sub" id="d-occ-pct">{occPct}% to'lganlik</div>
+              </div>
+              <div className="stat-card gold">
+                <div className="stat-label">Bugungi Daromad</div>
+                <div className="stat-value" id="d-revenue-today">${revToday.toLocaleString()}</div>
+                <div className="stat-sub">{revToday > 0 ? "Tasdiqlangan va tahrirlangan" : "Hozircha buyurtma yo'q"}</div>
+                <button className="btn btn-secondary" style={{ fontSize: "10px", padding: "2px 6px", marginTop: "6px" }} onClick={editDailyRevenue}>✍️ O'zgartirish</button>
+              </div>
+              <div className="stat-card blue">
+                <div className="stat-label">Kutilayotgan Bronlar</div>
+                <div className="stat-value" id="d-pending">{pendingCount}</div>
+                <div className="stat-sub">Tasdiqlash kerak</div>
+              </div>
+            </div>
+
+            <div className="row2">
+              <div className="card">
+                <div className="card-header"><div className="card-title">🛏️ Xonalar holati (umumiy)</div></div>
+                <div className="card-body" id="roomStatusSummary">
+                  <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" }}>
+                        <span className="legend-dot" style={{ background: "var(--green)" }}></span>Bo'sh
+                      </span>
+                      <strong>{statusCounts.available}</strong>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" }}>
+                        <span className="legend-dot" style={{ background: "var(--red)" }}></span>Band
+                      </span>
+                      <strong>{statusCounts.occupied}</strong>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" }}>
+                        <span className="legend-dot" style={{ background: "var(--orange)" }}></span>Tozalanmoqda
+                      </span>
+                      <strong>{statusCounts.cleaning}</strong>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" }}>
+                        <span className="legend-dot" style={{ background: "#d97706" }}></span>Ta'mirda
+                      </span>
+                      <strong>{statusCounts.maintenance}</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="card">
+                <div className="card-header"><div className="card-title">📋 So'nggi bronlar</div></div>
+                <div className="card-body" id="recentBookings">
+                  {hotelData.bookings.length === 0 ? (
+                    <div style={{ color: "var(--text3)", fontSize: "13px", textAlign: "center", padding: "20px" }}>Hali bronlar yo'q</div>
+                  ) : (
+                    hotelData.bookings.slice(-5).reverse().map((b, bIdx) => (
+                      <div key={bIdx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 0", borderBottom: "1px solid var(--border)", fontSize: "13px" }}>
+                        <div>
+                          <strong>{b.name}</strong><br />
+                          <span style={{ fontSize: "11px", color: "var(--text3)" }}>{b.room}</span>
+                        </div>
+                        <span className={`badge ${b.status || "pending"}`}>
+                          {(b.status || "pending") === "pending" ? "Kutilmoqda" : b.status === "confirmed" ? "Tasdiqlangan" : "Bekor"}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ROOMS TAB */}
+          <div className={`section ${activeTab === "rooms" ? "active" : ""}`} id="s-rooms">
+            <div className="section-header">
+              <h2>🛏️ Xonalar boshqaruvi</h2>
+              <p>Har bir xonaning holatini o'zgartiring — Bo'sh, Band, Tozalanmoqda yoki Ta'mirda</p>
+            </div>
+            <div className="legend">
+              <span><span className="legend-dot" style={{ background: "var(--green)" }}></span>Bo'sh</span>
+              <span><span className="legend-dot" style={{ background: "var(--red)" }}></span>Band</span>
+              <span><span className="legend-dot" style={{ background: "var(--orange)" }}></span>Tozalanmoqda</span>
+              <span><span className="legend-dot" style={{ background: "#d97706" }}></span>Ta'mirda</span>
+            </div>
+            <div id="roomsManageContainer">
+              {ROOM_TYPES_DEF.map(t => {
+                const cells = [];
+                let avail = 0, occ = 0, clean = 0, maint = 0;
+                for (let i = 1; i <= 10; i++) {
+                  const num = `${t.prefix}0${i}`;
+                  const st = hotelData.roomStatus[num] || "available";
+                  if (st === "available") avail++;
+                  else if (st === "occupied") occ++;
+                  else if (st === "cleaning") clean++;
+                  else maint++;
+
+                  cells.push(
+                    <div key={num} className={`room-cell ${st}`}>
+                      <div className="room-num">{num}</div>
+                      <div className="room-status-text">{STATUS_LABELS[st as RoomStatusValue]}</div>
+                      <select value={st} onChange={e => handleRoomStatusChange(num, e.target.value as RoomStatusValue)}>
+                        <option value="available">Bo'sh</option>
+                        <option value="occupied">Band</option>
+                        <option value="cleaning">Tozalanmoqda</option>
+                        <option value="maintenance">Ta'mirda</option>
+                      </select>
+                    </div>
+                  );
+                }
+                return (
+                  <div key={t.key} className="room-type-block">
+                    <div className="room-type-header">
+                      <div>
+                        <span className="room-type-name">{t.label}</span>
+                        <span className="room-type-price">${t.price}/kecha</span>
+                      </div>
+                      <div className="room-type-summary">✅ {avail} bo'sh · 🔴 {occ} band · 🟡 {clean} tozalanmoqda · 🟠 {maint} ta'mirda</div>
+                    </div>
+                    <div className="rooms-grid">{cells}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* BOOKINGS TAB */}
+          <div className={`section ${activeTab === "bookings" ? "active" : ""}`} id="s-bookings">
+            <div className="section-header">
+              <h2>📅 Bronlar boshqaruvi</h2>
+              <p>Saytdan kelgan va admin panel orqali qo'shilgan barcha bron so'rovlari</p>
+            </div>
+
+            {/* YANGI BRON QO'SHISH SHAKLI */}
+            <div className="card" style={{ marginBottom: "24px" }}>
+              <div className="card-header"><div className="card-title">➕ Yangi Bron Qo'shish va Xonani Band Qilish</div></div>
+              <div className="card-body">
+                <div className="row2" style={{ marginBottom: "14px" }}>
+                  <div className="form-group">
+                    <label>Mehmon ismi va familiyasi</label>
+                    <input type="text" value={mGuestName} onChange={e => setMGuestName(e.target.value)} placeholder="Ali Valiyev" />
+                  </div>
+                  <div className="form-group">
+                    <label>Aloqa (Email yoki Telefon)</label>
+                    <input type="text" value={mGuestEmail} onChange={e => setMGuestEmail(e.target.value)} placeholder="ali@gmail.com yoki +9989..." />
+                  </div>
+                </div>
+                <div className="row2" style={{ marginBottom: "14px" }}>
+                  <div className="form-group">
+                    <label>Kirish sanasi</label>
+                    <input type="date" value={mCheckIn} onChange={e => setMCheckIn(e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label>Chiqish sanasi</label>
+                    <input type="date" value={mCheckOut} onChange={e => setMCheckOut(e.target.value)} />
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "14px", marginBottom: "18px" }}>
+                  <div className="form-group">
+                    <label>Xona turi</label>
+                    <select value={mRoomType} onChange={e => handleMRoomTypeChange(e.target.value)}>
+                      <option value="">Xona turini tanlang</option>
+                      <option value="classic">Classic Room — $80</option>
+                      <option value="deluxe">Deluxe Room — $120</option>
+                      <option value="junior">Junior Suite — $190</option>
+                      <option value="presidential">Presidential Suite — $350</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Xona raqami</label>
+                    <select value={mRoomNum} onChange={e => setMRoomNum(e.target.value)}>
+                      <option value="">{mRoomType ? "Xonani tanlang" : "Avval xona turini tanlang"}</option>
+                      {getMRoomOptions().map(opt => (
+                        <option key={opt.num} value={opt.num}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Xona yangi holati</label>
+                    <select value={mRoomStatus} onChange={e => setMRoomStatus(e.target.value as RoomStatusValue)}>
+                      <option value="occupied">Band (Occupied)</option>
+                      <option value="cleaning">Tozalanmoqda (Cleaning)</option>
+                      <option value="maintenance">Ta'mirda (Maintenance)</option>
+                    </select>
+                  </div>
+                </div>
+                <button className="btn btn-primary" onClick={handleAddManualBooking}>Bron yaratish va Xonani Yangilash</button>
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-header"><div className="card-title">📋 Barcha bronlar ro'yxati</div></div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Mehmon</th>
+                      <th>Xona</th>
+                      <th>Kirish</th>
+                      <th>Chiqish</th>
+                      <th>To'lov</th>
+                      <th>Holat</th>
+                      <th>Amallar</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bookingsTable">
+                    {hotelData.bookings.length === 0 ? (
+                      <tr className="empty-row">
+                        <td colSpan={8}>Hali hechkim bron qilmagan</td>
+                      </tr>
+                    ) : (
+                      hotelData.bookings.slice().reverse().map((b, idx) => {
+                        const originalIndex = hotelData.bookings.length - 1 - idx;
+                        const displayNumber = hotelData.bookings.length - idx;
+                        const payBadgeClass = b.payment === "visa" ? "visa" : b.payment === "uzcard" ? "uzcard" : b.payment === "cash" ? "cash" : "";
+                        const payLabel = b.payment === "visa" ? "Visa" : b.payment === "uzcard" ? "Uzcard" : b.payment === "cash" ? "Naqd" : "—";
+                        const isPending = (b.status || "pending") === "pending";
+
+                        return (
+                          <tr key={originalIndex}>
+                            <td>{displayNumber}</td>
+                            <td>
+                              <strong>{b.name}</strong><br />
+                              <span style={{ fontSize: "11px", color: "var(--text3)" }}>{b.email}</span>
+                            </td>
+                            <td>{b.room}</td>
+                            <td>{b.checkin}</td>
+                            <td>{b.checkout}</td>
+                            <td>
+                              {b.payment ? <span className={`badge ${payBadgeClass}`}>{payLabel}</span> : "—"}
+                            </td>
+                            <td>
+                              <span className={`badge ${b.status || "pending"}`}>
+                                {(b.status || "pending") === "pending" ? "Kutilmoqda" : b.status === "confirmed" ? "Tasdiqlangan" : "Bekor qilingan"}
+                              </span>
+                            </td>
+                            <td className="btn-row">
+                              {isPending && (
+                                <>
+                                  <button className="btn btn-success" onClick={() => confirmBooking(originalIndex)}>Tasdiqlash</button>
+                                  <button className="btn btn-danger" onClick={() => cancelBooking(originalIndex)}>Bekor qilish</button>
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* FINANCE TAB */}
+          <div className={`section ${activeTab === "finance" ? "active" : ""}`} id="s-finance">
+            <div className="section-header">
+              <h2>💰 Moliya boshqaruvi</h2>
+              <p>Daromad ko'rsatkichlari — tizimdagi tasdiqlangan va qo'shilgan bronlar bo'yicha shakllanadi</p>
+            </div>
+            <div className="stats-grid">
+              <div className="stat-card gold">
+                <div className="stat-label">Bugungi daromad</div>
+                <div className="stat-value" id="f-today">${revToday.toLocaleString()}</div>
+                <button className="btn btn-secondary" style={{ fontSize: "10px", padding: "2px 6px", marginTop: "6px" }} onClick={editDailyRevenue}>✍️ O'zgartirish</button>
+              </div>
+              <div className="stat-card blue">
+                <div className="stat-label">Jami daromad</div>
+                <div className="stat-value" id="f-total">${hotelData.revenue.total.toLocaleString()}</div>
+              </div>
+              <div className="stat-card green">
+                <div className="stat-label">Tasdiqlangan bronlar</div>
+                <div className="stat-value" id="f-confirmed">{confirmedBookingsCount}</div>
+              </div>
+              <div className="stat-card red">
+                <div className="stat-label">Kutilayotgan summa</div>
+                <div className="stat-value" id="f-pending-amount">${pendingAmount.toLocaleString()}</div>
+              </div>
+            </div>
+            <div className="card">
+              <div className="card-header"><div className="card-title">💳 To'lov tarixi</div></div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Mehmon</th>
+                      <th>Xona</th>
+                      <th>Summa</th>
+                      <th>Usul</th>
+                      <th>Holat</th>
+                      <th>Vaqt</th>
+                    </tr>
+                  </thead>
+                  <tbody id="financeTable">
+                    {hotelData.bookings.length === 0 ? (
+                      <tr className="empty-row">
+                        <td colSpan={7}>Hali to'lov yo'q</td>
+                      </tr>
+                    ) : (
+                      hotelData.bookings.slice().reverse().map((b, idx) => {
+                        const originalIndex = hotelData.bookings.length - 1 - idx;
+                        const displayNumber = hotelData.bookings.length - idx;
+                        const price = getRoomPrice(b.room);
+                        const nights = Math.max(1, Math.ceil((new Date(b.checkout).getTime() - new Date(b.checkin).getTime()) / 86400000) || 1);
+                        const amount = b.amount || (price * nights);
+
+                        const payBadgeClass = b.payment === "visa" ? "visa" : b.payment === "uzcard" ? "uzcard" : b.payment === "cash" ? "cash" : "";
+                        const payLabel = b.payment === "visa" ? "Visa" : b.payment === "uzcard" ? "Uzcard" : b.payment === "cash" ? "Naqd" : "—";
+                        const statusText = (b.status || "pending") === "pending" ? "Kutilmoqda" : b.status === "confirmed" ? "To'langan" : "Bekor qilingan";
+
+                        return (
+                          <tr key={originalIndex}>
+                            <td>{displayNumber}</td>
+                            <td>{b.name}</td>
+                            <td>{b.room}</td>
+                            <td style={{ color: "var(--gold)", fontWeight: "600" }}>${amount}</td>
+                            <td>
+                              {b.payment ? <span className={`badge ${payBadgeClass}`}>{payLabel}</span> : "—"}
+                            </td>
+                            <td>
+                              <span className={`badge ${b.status || "pending"}`}>{statusText}</span>
+                            </td>
+                            <td style={{ fontSize: "11px", color: "var(--text3)" }}>{b.time}</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* REPORTS TAB */}
+          <div className={`section ${activeTab === "reports" ? "active" : ""}`} id="s-reports">
+            <div className="section-header">
+              <h2>📈 Hisobotlar</h2>
+              <p>Statistika — sayt ishga tushgandan beri to'plangan ma'lumotlar</p>
+            </div>
+            <div className="stats-grid">
+              <div className="stat-card blue">
+                <div className="stat-label">Jami tashriflar</div>
+                <div className="stat-value" id="r-visits">{totalVisitsCount}</div>
+              </div>
+              <div className="stat-card gold">
+                <div className="stat-label">Bugungi tashriflar</div>
+                <div className="stat-value" id="r-visits-today">{todayVisitsCount}</div>
+              </div>
+              <div className="stat-card green">
+                <div className="stat-label">Jami bronlar</div>
+                <div className="stat-value" id="r-bookings">{totalBookingsCount}</div>
+              </div>
+              <div className="stat-card red">
+                <div className="stat-label">Konversiya</div>
+                <div className="stat-value" id="r-conversion">{conversionRate}%</div>
+              </div>
+            </div>
+            <div className="card">
+              <div className="card-header"><div className="card-title">🏨 Xona turlari bo'yicha bronlar</div></div>
+              <div className="card-body" id="reportsByType">
+                {hotelData.bookings.length === 0 ? (
+                  <div style={{ color: "var(--text3)", fontSize: "13px", textAlign: "center", padding: "20px" }}>
+                    Hali ma'lumot yo'q — birinchi bron kutilmoqda
+                  </div>
+                ) : (
+                  Object.entries(bookingsByType).map(([label, count]) => {
+                    const pct = (count / maxBookingCount) * 100;
+                    return (
+                      <div key={label} style={{ marginBottom: "12px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", marginBottom: "5px" }}>
+                          <span>{label}</span>
+                          <span>{count}</span>
+                        </div>
+                        <div style={{ height: "6px", background: "var(--surface3)", borderRadius: "3px", overflow: "hidden" }}>
+                          <div style={{ height: "100%", width: `${pct}%`, background: "var(--gold)", borderRadius: "3px" }}></div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* SETTINGS TAB */}
+          <div className={`section ${activeTab === "settings" ? "active" : ""}`} id="s-settings">
+            <div className="section-header">
+              <h2>⚙️ Sozlamalar</h2>
+              <p>Tizim va xavfsizlik sozlamalari</p>
+            </div>
+            <div className="row2">
+              <div className="card">
+                <div className="card-header"><div className="card-title">🔒 Admin Parol</div></div>
+                <div className="card-body">
+                  <div className="form-group">
+                    <label>Joriy parol</label>
+                    <input type="password" value={curPass} onChange={e => setCurPass(e.target.value)} placeholder="••••••••" />
+                  </div>
+                  <div className="form-group">
+                    <label>Yangi parol</label>
+                    <input type="password" value={newPass} onChange={e => setNewPass(e.target.value)} placeholder="••••••••" />
+                  </div>
+                  <button className="btn btn-primary" onClick={handleChangePassword}>Parolni o'zgartirish</button>
+                </div>
+              </div>
+              <div className="card">
+                <div className="card-header"><div className="card-title">🗑️ Ma'lumotlarni boshqarish</div></div>
+                <div className="card-body">
+                  <p style={{ fontSize: "12px", color: "var(--text3)", marginBottom: "14px", lineHeight: "1.6" }}>
+                    Barcha bronlar, daromad va tashrif statistikasini 0 ga qaytarish. Xonalar holati o'zgarmaydi.
+                  </p>
+                  <button className="btn btn-danger" onClick={handleResetStats}>Statistikani 0 ga qaytarish</button>
+                  <p style={{ fontSize: "12px", color: "var(--text3)", margin: "18px 0 14px", lineHeight: "1.6" }}>
+                    Barcha xonalarni "Bo'sh" holatiga qaytarish.
+                  </p>
+                  <button className="btn btn-secondary" onClick={handleResetRooms}>Xonalarni tozalash</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </main>
+    </div>
+  );
+}
